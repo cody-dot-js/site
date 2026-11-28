@@ -1,5 +1,5 @@
 import type { PointerEvent } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { GITHUB_HANDLE } from "~/site.ts";
 
@@ -41,6 +41,7 @@ async function fetchFreshDays(signal: AbortSignal) {
  */
 export function GithubSquares({ initialDays }: { initialDays: ContributionDay[] }) {
 	const [days, setDays] = useState(initialDays);
+	const [hoveredDate, setHoveredDate] = useState<string | null>(null);
 	const tooltipRef = useRef<HTMLDivElement>(null);
 	const anchorRef = useRef<HTMLElement>(null);
 
@@ -64,35 +65,48 @@ export function GithubSquares({ initialDays }: { initialDays: ContributionDay[] 
 
 	// Why one popover for the grid: 371 tooltips would add 371 elements and listeners. One element and one listener follow the pointer.
 	const showDay = useCallback((event: PointerEvent<HTMLDivElement>) => {
-		const tooltip = tooltipRef.current;
 		const square = event.target;
 		// Why not touch: as in mantle's Tooltip, a tap does not open it.
-		if (event.pointerType === "touch" || tooltip == null || !(square instanceof HTMLElement)) {
+		if (event.pointerType === "touch" || !(square instanceof HTMLElement)) {
 			return;
 		}
-		const label = square.dataset.label;
-		// Why return: the gaps and the blanks have no label, so the tooltip stays on the last day and does not flicker.
-		if (label == null) {
+		const date = square.dataset.date;
+		// Why return: the gaps, the blanks, and the tooltip have no date, so the tooltip stays on the last day.
+		if (date == null) {
 			return;
 		}
 		anchorRef.current?.style.removeProperty("anchor-name");
 		square.style.setProperty("anchor-name", ANCHOR_NAME);
 		anchorRef.current = square;
-		tooltip.textContent = label;
-		if (!tooltip.matches(":popover-open")) {
-			tooltip.showPopover();
-		}
+		setHoveredDate(date);
+		tooltipRef.current?.togglePopover(true);
 	}, []);
 
 	const hideDay = useCallback(() => {
 		tooltipRef.current?.hidePopover();
 	}, []);
 
+	// Why memo: a hover changes only the tooltip, so the 371 squares do not render again.
+	const squares = useMemo(() => {
+		const blanks = days[0] == null ? 0 : weekday(days[0].date);
+		return [
+			// Why blanks: the first week can start after Sunday, and each column must start on a Sunday.
+			...Array.from({ length: blanks }, (_, index) => <span key={`blank-${index}`} />),
+			...days.map((day) => (
+				<span
+					key={day.date}
+					data-date={day.date}
+					className={`aspect-square rounded-[2px] ${LEVEL_CLASSES[day.level]}`}
+				/>
+			)),
+		];
+	}, [days]);
+
 	let total = 0;
 	for (const day of days) {
 		total += day.count;
 	}
-	const blanks = days[0] == null ? 0 : weekday(days[0].date);
+	const hoveredDay = days.find((day) => day.date === hoveredDate);
 	return (
 		<figure className="grid gap-3">
 			<div
@@ -102,25 +116,17 @@ export function GithubSquares({ initialDays }: { initialDays: ContributionDay[] 
 				onPointerOver={showDay}
 				onPointerLeave={hideDay}
 			>
-				{/* Why blanks: the first week can start after Sunday, and each column must start on a Sunday. */}
-				{Array.from({ length: blanks }, (_, index) => (
-					<span key={`blank-${index}`} />
-				))}
-				{days.map((day) => (
-					<span
-						key={day.date}
-						data-label={dayLabel(day)}
-						className={`aspect-square rounded-[2px] ${LEVEL_CLASSES[day.level]}`}
-					/>
-				))}
+				{squares}
+				<div
+					ref={tooltipRef}
+					// Why hint: like mantle's Tooltip, it opens on hover and does not close an open menu or dialog.
+					popover="hint"
+					// Why in the grid, with a 4px bridge: the pointer can move onto the tooltip and the tooltip stays open (WCAG 1.4.13). The popover default `overflow: auto` clips the bridge, so overflow is visible.
+					className="inset-auto m-0 mb-1 overflow-visible rounded-sm border border-rule bg-abyss-1 px-2 py-1 font-mono text-xs whitespace-nowrap text-ink [position-anchor:--contribution-day] [position-area:top] [position-try-fallbacks:flip-block] after:absolute after:-inset-1.25"
+				>
+					{hoveredDay != null && dayLabel(hoveredDay)}
+				</div>
 			</div>
-			<div
-				ref={tooltipRef}
-				// Why hint: like mantle's Tooltip, it opens on hover and does not close an open menu or dialog.
-				popover="hint"
-				aria-hidden="true"
-				className="inset-auto m-0 mb-1 rounded-sm border border-rule bg-abyss-1 px-2 py-1 font-mono text-xs whitespace-nowrap text-ink [position-anchor:--contribution-day] [position-area:top] [position-try-fallbacks:flip-block]"
-			/>
 			<figcaption className="font-mono text-xs text-label">
 				{total.toLocaleString("en-US")} contributions in the last year, from{" "}
 				<a
