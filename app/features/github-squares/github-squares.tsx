@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import type { PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { GITHUB_HANDLE } from "~/site.ts";
 
-import { CONTRIBUTIONS_PATH, weekday } from "./calendar.ts";
+import { CONTRIBUTIONS_PATH, dayLabel, weekday } from "./calendar.ts";
 import type { ContributionDay, ContributionLevel } from "./contributions.ts";
 
 /** Each shade in blush, the shrimp's pink. Teal is for "after" only, so the squares are not green. */
@@ -13,6 +14,9 @@ const LEVEL_CLASSES: Record<ContributionLevel, string> = {
 	"3": "bg-blush/75",
 	"4": "bg-blush",
 };
+
+/** The CSS anchor name of the hovered square. The `position-anchor` class of the tooltip uses the same name. */
+const ANCHOR_NAME = "--contribution-day";
 
 /** Gets the fresh days from the server route. Returns `null` for a bad answer. */
 async function fetchFreshDays(signal: AbortSignal) {
@@ -37,6 +41,8 @@ async function fetchFreshDays(signal: AbortSignal) {
  */
 export function GithubSquares({ initialDays }: { initialDays: ContributionDay[] }) {
 	const [days, setDays] = useState(initialDays);
+	const tooltipRef = useRef<HTMLDivElement>(null);
+	const anchorRef = useRef<HTMLElement>(null);
 
 	useEffect(() => {
 		const controller = new AbortController();
@@ -56,6 +62,32 @@ export function GithubSquares({ initialDays }: { initialDays: ContributionDay[] 
 		};
 	}, []);
 
+	// Why one popover for the grid: 371 tooltips would add 371 elements and listeners. One element and one listener follow the pointer.
+	const showDay = useCallback((event: PointerEvent<HTMLDivElement>) => {
+		const tooltip = tooltipRef.current;
+		const square = event.target;
+		// Why not touch: as in mantle's Tooltip, a tap does not open it.
+		if (event.pointerType === "touch" || tooltip == null || !(square instanceof HTMLElement)) {
+			return;
+		}
+		const label = square.dataset.label;
+		// Why return: the gaps and the blanks have no label, so the tooltip stays on the last day and does not flicker.
+		if (label == null) {
+			return;
+		}
+		anchorRef.current?.style.removeProperty("anchor-name");
+		square.style.setProperty("anchor-name", ANCHOR_NAME);
+		anchorRef.current = square;
+		tooltip.textContent = label;
+		if (!tooltip.matches(":popover-open")) {
+			tooltip.showPopover();
+		}
+	}, []);
+
+	const hideDay = useCallback(() => {
+		tooltipRef.current?.hidePopover();
+	}, []);
+
 	let total = 0;
 	for (const day of days) {
 		total += day.count;
@@ -67,6 +99,8 @@ export function GithubSquares({ initialDays }: { initialDays: ContributionDay[] 
 				// Why hidden: 371 squares are noise to a screen reader, and the caption says the total.
 				aria-hidden="true"
 				className="grid auto-cols-fr grid-flow-col grid-rows-7 gap-0.5 sm:gap-[3px]"
+				onPointerOver={showDay}
+				onPointerLeave={hideDay}
 			>
 				{/* Why blanks: the first week can start after Sunday, and each column must start on a Sunday. */}
 				{Array.from({ length: blanks }, (_, index) => (
@@ -75,11 +109,18 @@ export function GithubSquares({ initialDays }: { initialDays: ContributionDay[] 
 				{days.map((day) => (
 					<span
 						key={day.date}
-						title={`${day.count} on ${day.date}`}
+						data-label={dayLabel(day)}
 						className={`aspect-square rounded-[2px] ${LEVEL_CLASSES[day.level]}`}
 					/>
 				))}
 			</div>
+			<div
+				ref={tooltipRef}
+				// Why hint: like mantle's Tooltip, it opens on hover and does not close an open menu or dialog.
+				popover="hint"
+				aria-hidden="true"
+				className="inset-auto m-0 mb-1 rounded-sm border border-rule bg-abyss-1 px-2 py-1 font-mono text-xs whitespace-nowrap text-ink [position-anchor:--contribution-day] [position-area:top] [position-try-fallbacks:flip-block]"
+			/>
 			<figcaption className="font-mono text-xs text-label">
 				{total.toLocaleString("en-US")} contributions in the last year, from{" "}
 				<a
